@@ -21,9 +21,10 @@ export const prisma = basePrisma.$extends({
 });
 
 /**
- * Executes a database operation with automatic retry on Neon Serverless cold-starts.
+ * Executes a database operation with automatic retry on Neon Serverless cold-starts
+ * or closed idle connections.
  */
-export async function withDbRetry<T>(operation: () => Promise<T>, maxRetries = 2): Promise<T> {
+export async function withDbRetry<T>(operation: () => Promise<T>, maxRetries = 3): Promise<T> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
@@ -37,11 +38,16 @@ export async function withDbRetry<T>(operation: () => Promise<T>, maxRetries = 2
         errMsg.includes("connection closed") ||
         errMsg.includes("Closed") ||
         errMsg.includes("kind: Closed") ||
+        errMsg.includes("ECONNRESET") ||
+        errMsg.includes("ETIMEDOUT") ||
+        errMsg.includes("P1001") ||
+        errMsg.includes("P1017") ||
         errMsg.includes("timeout");
 
       if (isConnectionIssue && attempt < maxRetries) {
-        console.warn(`[NeonDB] Retrying database query (attempt ${attempt + 1}/${maxRetries}) after cold start wakeup...`);
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        console.warn(`[NeonDB] Retrying database query (attempt ${attempt + 1}/${maxRetries}) after connection reset...`);
+        await basePrisma.$disconnect().catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 1200 * attempt));
         continue;
       }
       throw err;
